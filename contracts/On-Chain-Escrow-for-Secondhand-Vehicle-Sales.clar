@@ -8,6 +8,14 @@
 (define-constant err-inspection-failed (err u106))
 (define-constant err-dispute-active (err u107))
 
+(define-constant event-escrow-created "escrow_created")
+(define-constant event-seller-confirmed "seller_confirmed")
+(define-constant event-inspection-completed "inspection_completed")
+(define-constant event-dispute-initiated "dispute_initiated")
+(define-constant event-dispute-resolved "dispute_resolved")
+(define-constant event-payment-released "payment_released")
+(define-constant event-buyer-refunded "buyer_refunded")
+
 (define-map escrows
   { escrow-id: uint }
   {
@@ -229,4 +237,65 @@
 
 (define-read-only (get-next-escrow-id)
   (var-get next-escrow-id)
+)
+
+(define-map escrow-activities
+  { escrow-id: uint, activity-index: uint }
+  {
+    event-type: (string-ascii 30),
+    actor: principal,
+    metadata: (string-ascii 200),
+    block-height: uint,
+    timestamp: uint
+  }
+)
+
+(define-map escrow-activity-counts
+  { escrow-id: uint }
+  { count: uint }
+)
+
+(define-private (log-activity
+  (escrow-id uint)
+  (event-type (string-ascii 30))
+  (actor principal)
+  (metadata (string-ascii 200)))
+  (let (
+    (current-count (default-to { count: u0 } 
+      (map-get? escrow-activity-counts { escrow-id: escrow-id })))
+    (activity-index (get count current-count))
+  )
+    (map-set escrow-activities
+      { escrow-id: escrow-id, activity-index: activity-index }
+      {
+        event-type: event-type,
+        actor: actor,
+        metadata: metadata,
+        block-height: stacks-block-height,
+        timestamp: stacks-block-height
+      }
+    )
+    (map-set escrow-activity-counts
+      { escrow-id: escrow-id }
+      { count: (+ activity-index u1) }
+    )
+    (ok true)
+  )
+)
+
+(define-read-only (get-activity (escrow-id uint) (activity-index uint))
+  (map-get? escrow-activities { escrow-id: escrow-id, activity-index: activity-index })
+)
+
+(define-read-only (get-activity-count (escrow-id uint))
+  (default-to { count: u0 } (map-get? escrow-activity-counts { escrow-id: escrow-id }))
+)
+
+(define-read-only (get-latest-activity (escrow-id uint))
+  (let ((count-data (get-activity-count escrow-id)))
+    (if (> (get count count-data) u0)
+      (get-activity escrow-id (- (get count count-data) u1))
+      none
+    )
+  )
 )
