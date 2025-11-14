@@ -299,3 +299,103 @@
     )
   )
 )
+
+
+(define-map user-reputations
+  { user: principal }
+  {
+    total-transactions: uint,
+    successful-transactions: uint,
+    reputation-score: uint,
+    total-rating-points: uint,
+    rating-count: uint
+  }
+)
+
+(define-map transaction-ratings
+  { escrow-id: uint, rater: principal }
+  {
+    rated-user: principal,
+    rating: uint,
+    review: (string-ascii 200),
+    timestamp: uint
+  }
+)
+
+(define-constant err-already-rated (err u108))
+(define-constant err-invalid-rating (err u109))
+(define-constant err-transaction-incomplete (err u110))
+
+(define-private (update-reputation (user principal) (success bool))
+  (let (
+    (current-rep (default-to 
+      { total-transactions: u0, successful-transactions: u0, reputation-score: u100, 
+        total-rating-points: u0, rating-count: u0 }
+      (map-get? user-reputations { user: user })))
+    (new-total (+ (get total-transactions current-rep) u1))
+    (new-successful (if success (+ (get successful-transactions current-rep) u1) 
+                                 (get successful-transactions current-rep)))
+    (success-rate (/ (* new-successful u100) new-total))
+  )
+    (map-set user-reputations
+      { user: user }
+      (merge current-rep {
+        total-transactions: new-total,
+        successful-transactions: new-successful,
+        reputation-score: success-rate
+      })
+    )
+    (ok true)
+  )
+)
+
+(define-public (rate-transaction 
+  (escrow-id uint) 
+  (rated-user principal) 
+  (rating uint) 
+  (review (string-ascii 200)))
+  (let ((escrow (unwrap! (map-get? escrows { escrow-id: escrow-id }) err-invalid-escrow)))
+    (asserts! (is-eq (get state escrow) "completed") err-transaction-incomplete)
+    (asserts! (and (>= rating u1) (<= rating u5)) err-invalid-rating)
+    (asserts! (is-none (map-get? transaction-ratings 
+      { escrow-id: escrow-id, rater: tx-sender })) err-already-rated)
+    (asserts! (or 
+      (is-eq tx-sender (get buyer escrow))
+      (is-eq tx-sender (get seller escrow))) err-not-authorized)
+    (let (
+      (current-rep (default-to 
+        { total-transactions: u0, successful-transactions: u0, reputation-score: u100,
+          total-rating-points: u0, rating-count: u0 }
+        (map-get? user-reputations { user: rated-user })))
+      (new-total-points (+ (get total-rating-points current-rep) (* rating u20)))
+      (new-count (+ (get rating-count current-rep) u1))
+      (new-avg-score (/ new-total-points new-count))
+    )
+      (map-set transaction-ratings
+        { escrow-id: escrow-id, rater: tx-sender }
+        { rated-user: rated-user, rating: rating, review: review, 
+          timestamp: stacks-block-height }
+      )
+      (map-set user-reputations
+        { user: rated-user }
+        (merge current-rep {
+          total-rating-points: new-total-points,
+          rating-count: new-count,
+          reputation-score: new-avg-score
+        })
+      )
+      (ok true)
+    )
+  )
+)
+
+(define-read-only (get-reputation (user principal))
+  (default-to 
+    { total-transactions: u0, successful-transactions: u0, reputation-score: u100,
+      total-rating-points: u0, rating-count: u0 }
+    (map-get? user-reputations { user: user }))
+)
+
+(define-read-only (get-transaction-rating (escrow-id uint) (rater principal))
+  (map-get? transaction-ratings { escrow-id: escrow-id, rater: rater })
+)
